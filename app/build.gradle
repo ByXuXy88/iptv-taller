@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+def ownKey = file(System.getenv('IPTV_TALLER_KEYSTORE') ?: '../private/taller.jks')
+def ownPassword = System.getenv('IPTV_TALLER_KEY_PASS')
+android {
+ namespace 'es.xuxym.iptvtaller'
+ compileSdk 34
+ defaultConfig { applicationId 'es.xuxym.iptvtaller'; minSdk 26; targetSdk 34; versionCode 2; versionName '1.0.0' }
+ signingConfigs { local { storeFile ownKey; storePassword ownPassword; keyAlias 'taller'; keyPassword ownPassword } }
+ buildTypes {
+  debug { if (ownKey.exists() && ownPassword) signingConfig signingConfigs.local }
+  release { minifyEnabled false; if (ownKey.exists() && ownPassword) signingConfig signingConfigs.local }
+ }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

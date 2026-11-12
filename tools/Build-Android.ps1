@@ -1,0 +1,28 @@
+param(
+ [string]$JdkRoot=$env:JAVA_HOME,
+ [string]$SdkRoot=$env:ANDROID_HOME,
+ [switch]$Check,
+ [switch]$Release,
+ [switch]$Offline
+)
+$ErrorActionPreference='Stop'
+$tallerRoot=Split-Path $PSScriptRoot -Parent
+if(-not $JdkRoot -or -not (Test-Path (Join-Path $JdkRoot 'bin/java.exe'))){throw 'Indica un JDK 17 con -JdkRoot o JAVA_HOME.'}
+if(-not $SdkRoot -or -not (Test-Path $SdkRoot)){throw 'Indica el SDK con -SdkRoot o ANDROID_HOME.'}
+$env:JAVA_HOME=(Resolve-Path $JdkRoot).Path
+$env:ANDROID_HOME=(Resolve-Path $SdkRoot).Path
+Push-Location $tallerRoot
+try {
+ if($Check){
+  New-Item -ItemType Directory -Path .build/core-tests -Force | Out-Null
+  & (Join-Path $env:JAVA_HOME 'bin/javac.exe') -encoding UTF-8 -d .build/core-tests app/src/main/java/es/xuxym/iptvtaller/Core.java app/src/main/java/es/xuxym/iptvtaller/Presets.java test/CoreSelfTest.java
+  if($LASTEXITCODE -ne 0){throw 'No se pudieron compilar las comprobaciones.'}
+  & (Join-Path $env:JAVA_HOME 'bin/java.exe') -cp .build/core-tests es.xuxym.iptvtaller.CoreSelfTest
+  if($LASTEXITCODE -ne 0){throw 'Las comprobaciones no pasaron.'}
+ }
+ $tallerArgs=@('--no-daemon')
+ if($Offline){$tallerArgs+='--offline'}
+ if($Release){$tallerArgs+=@('assembleRelease','lintVitalRelease')}else{$tallerArgs+=@('assembleDebug','lintDebug')}
+ & ./gradlew.bat @tallerArgs
+ if($LASTEXITCODE -ne 0){throw 'La compilación no terminó correctamente.'}
+}finally{Pop-Location}

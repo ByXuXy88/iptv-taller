@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+ <channel id="taller.fixture.one"><display-name>Canal de prueba</display-name><icon src="https://images.example.invalid/taller.png"/></channel>
+ <programme channel="taller.fixture.one" start="20261201000000 +0000" stop="20270101000000 +0000"><title>Programa de prueba del taller</title></programme>
+</tv>

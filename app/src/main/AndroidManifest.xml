@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-permission android:name="android.permission.INTERNET"/>
+ <queries><package android:name="com.pecana.iptvextremepro"/></queries>
  <application android:label="IPTV Taller" android:icon="@drawable/ic_taller" android:roundIcon="@drawable/ic_taller" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="true" android:supportsRtl="true" android:largeHeap="true">
   <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
   <provider android:name=".ResultProvider" android:authorities="es.xuxym.iptvtaller.files" android:exported="false" android:grantUriPermissions="true"/>

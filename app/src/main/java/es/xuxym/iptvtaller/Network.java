@@ -1,21 +1,356 @@
 package es.xuxym.iptvtaller;
-import java.net.*;
+
 import java.io.*;
+import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
+
 final class Network {
- interface Progress{void show(int percent,String text);}
- static boolean forbidden(InetAddress a){if(a.isAnyLocalAddress()||a.isLoopbackAddress()||a.isLinkLocalAddress()||a.isSiteLocalAddress()||a.isMulticastAddress())return true;byte[] b=a.getAddress();if(b.length==16)return (b[0]&0xfe)==0xfc;int first=b[0]&255,second=b[1]&255;return first==0||first>=224||first==100&&second>=64&&second<=127||first==169&&second==254;}
- static URL validate(String raw)throws IOException{URL u;try{u=new URL(raw);}catch(Exception e){throw new IOException("La dirección no es válida.");}if(!u.getProtocol().equals("http")&&!u.getProtocol().equals("https"))throw new IOException("Solo se admiten direcciones HTTP o HTTPS.");InetAddress[] addresses=InetAddress.getAllByName(u.getHost());if(addresses.length==0)throw new IOException("No se encuentra el servidor.");for(InetAddress a:addresses)if(forbidden(a))throw new IOException("La dirección apunta a una red local o reservada.");return u;}
- static void download(String raw,File dest,long max)throws IOException{String next=raw;for(int step=0;step<6;step++){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();URL url=validate(next);HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setConnectTimeout(20000);c.setReadTimeout(25000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","IPTV-Taller-Android/1.0");c.setRequestProperty("Accept-Encoding","identity");String auth=url.getUserInfo();if(auth!=null)c.setRequestProperty("Authorization","Basic "+android.util.Base64.encodeToString(URLDecoder.decode(auth.replace("+","%2B"),"UTF-8").getBytes(StandardCharsets.UTF_8),android.util.Base64.NO_WRAP));try{int code=c.getResponseCode();if(code==301||code==302||code==303||code==307||code==308){String location=c.getHeaderField("Location");if(location==null)throw new IOException("El servidor redirige sin destino.");next=new URL(url,location).toString();continue;}if(code<200||code>=300)throw new IOException("El servidor respondió con HTTP "+code+".");if(c.getContentLengthLong()>max)throw new IOException("La descarga supera el tamaño permitido.");try(InputStream in=c.getInputStream();OutputStream out=new BufferedOutputStream(new FileOutputStream(dest))){byte[] buffer=new byte[65536];long size=0;int n;while((n=in.read(buffer))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();size+=n;if(size>max)throw new IOException("La descarga supera el tamaño permitido.");out.write(buffer,0,n);}}return;}finally{c.disconnect();}}throw new IOException("El servidor redirige demasiadas veces.");}
- static List<Core.Guide> guides(Core.Config conf,Core.Playlist p,File cache,Progress progress,List<String> statuses)throws Exception{
-  cache.mkdirs();Set<String> known=new HashSet<>();for(Core.Source s:conf.sources)if(s.enabled)known.add(s.url);String header=p.prefix.split("\\r?\\n",2)[0];List<Core.Source> original=new ArrayList<>();for(String attr:new String[]{"url-tvg","x-tvg-url"})for(String url:Core.attr(header,attr).split(","))if(Core.http(url)&&known.add(url)&&original.size()<8)original.add(new Core.Source("origen-"+Core.sha(url).substring(0,12),"Guía de la lista "+(original.size()+1),url));conf.sources.addAll(0,original);
-  List<Core.Guide> guides=new ArrayList<>();int enabled=(int)conf.sources.stream().filter(s->s.enabled).count(),count=0;
-  for(Core.Source source:conf.sources){if(!source.enabled)continue;if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();progress.show(12+(++count)*43/Math.max(1,enabled),"Comprobando "+source.name+" ("+count+"/"+enabled+")");File file=new File(cache,source.id+'-'+Core.sha(source.url).substring(0,16)+".xml.gz");boolean fresh=file.exists()&&System.currentTimeMillis()-file.lastModified()<86400000L;Core.Guide guide=null;String warning="";
-   if(conf.downloadGuides&&!fresh){File tmp=new File(cache,UUID.randomUUID()+".tmp");try{download(source.url,tmp,64L*1024*1024);guide=Core.readGuide(tmp,source,System.currentTimeMillis());Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.REPLACE_EXISTING);}catch(Exception e){warning="No se pudo actualizar; se intentará usar la copia local.";}finally{if(tmp.exists())tmp.delete();}}
-   if(guide==null&&file.isFile())try{guide=Core.readGuide(file,source,System.currentTimeMillis());}catch(Exception e){warning="La copia local no es una guía XMLTV válida.";}
-   if(guide!=null){guides.add(guide);int current=(int)guide.ids.values().stream().filter(ch->ch.events>0).count();statuses.add(source.name+": "+(current>0?"disponible ("+current+" canales)":"sin eventos vigentes")+(warning.isEmpty()?"":". "+warning));}else statuses.add(source.name+": no disponible. "+(warning.isEmpty()?"No hay una copia descargada.":warning));
-  }return guides;
+ interface Progress { void show(int percent, String text); }
+
+ private static final long GUIDE_MAX_BYTES=64L*1024*1024;
+ private static final long TOTAL_GUIDE_METADATA=32L*1024*1024;
+ private static final long CACHE_AGE_MS=86400000L;
+ private static final int HEADER_GUIDE_LIMIT=8;
+ private static final Network PRODUCTION=new Network(false, TimeUnit.MINUTES.toMillis(3));
+ private static final Progress NO_PROGRESS=(percent,text)->{};
+ private static final Executor DOWNLOADS=new ThreadPoolExecutor(0,4,30,TimeUnit.SECONDS,
+  new SynchronousQueue<>(),task->{
+   Thread worker=new Thread(task,"IPTV Taller descarga");
+   worker.setDaemon(true);
+   return worker;
+  });
+ private final boolean allowLoopback;
+ private final long totalTimeoutMs;
+
+ private Network(boolean allowLoopback,long totalTimeoutMs){
+  this.allowLoopback=allowLoopback;
+  this.totalTimeoutMs=totalTimeoutMs;
+ }
+
+ static boolean forbidden(InetAddress address){
+  if(address.isAnyLocalAddress()||address.isLoopbackAddress()||address.isLinkLocalAddress()||
+     address.isSiteLocalAddress()||address.isMulticastAddress())return true;
+  byte[] bytes=address.getAddress();
+  if(bytes.length==16)return (bytes[0]&0xfe)==0xfc;
+  int first=bytes[0]&255,second=bytes[1]&255;
+  return first==0||first>=224||first==100&&second>=64&&second<=127||first==169&&second==254;
+ }
+
+ static URL validate(String raw)throws IOException{
+  return PRODUCTION.validateAddress(raw);
+ }
+
+ private URL validateAddress(String raw)throws IOException{
+  URL url;
+  try{url=new URL(raw);}
+  catch(MalformedURLException e){throw new DownloadException("La dirección no es válida.");}
+  if(!url.getProtocol().equals("http")&&!url.getProtocol().equals("https"))
+   throw new DownloadException("Solo se admiten direcciones HTTP o HTTPS.");
+  if(url.getHost().isEmpty())throw new DownloadException("La dirección no indica un servidor.");
+  InetAddress[] addresses;
+  try{addresses=InetAddress.getAllByName(url.getHost());}
+  catch(UnknownHostException e){throw new DownloadException("No se encuentra el servidor.");}
+  if(addresses.length==0)throw new DownloadException("No se encuentra el servidor.");
+  for(InetAddress address:addresses)
+   if(forbidden(address)&&!(allowLoopback&&address.isLoopbackAddress()))
+    throw new DownloadException("La dirección apunta a una red local o reservada.");
+  return url;
+ }
+
+ static void download(String raw,File dest,long max)throws IOException{
+  download(raw,dest,max,NO_PROGRESS);
+ }
+
+ static void download(String raw,File dest,long max,Progress progress)throws IOException{
+  PRODUCTION.downloadFile(raw,dest,max,progress);
+ }
+
+ private void downloadFile(String raw,File dest,long max,Progress progress)throws IOException{
+  checkInterrupted();
+  if(max<0)throw new DownloadException("El límite de descarga no es válido.");
+  long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs);
+  Path target=dest.toPath().toAbsolutePath();
+  Path temporary=Files.createTempFile(target.getParent(),"descarga-",".tmp");
+  AtomicBoolean cancelled=new AtomicBoolean();
+  FutureTask<Void> transfer=new FutureTask<>(()->{
+   try{
+    copyResponse(raw,temporary,max,progress,deadline);
+    return null;
+   }finally{
+    if(cancelled.get())deleteTemporary(temporary);
+   }
+  });
+  try{
+   DOWNLOADS.execute(transfer);
+   transfer.get(remainingMillis(deadline),TimeUnit.MILLISECONDS);
+   checkInterrupted();
+   remainingMillis(deadline);
+   publish(temporary,target);
+   progress.show(100,"Descarga completada");
+  }catch(InterruptedException e){
+   Thread.currentThread().interrupt();
+   throw cancelled();
+  }catch(TimeoutException e){
+   throw totalTimeout();
+  }catch(RejectedExecutionException e){
+   throw new DownloadException("Hay demasiadas descargas en curso.");
+  }catch(ExecutionException e){
+   checkInterrupted();
+   Throwable cause=e.getCause();
+   if(cause instanceof IOException)throw (IOException)cause;
+   if(cause instanceof Error)throw (Error)cause;
+   throw new DownloadException("No se pudo completar la descarga.");
+  }finally{
+   cancelled.set(true);
+   transfer.cancel(true);
+   deleteTemporary(temporary);
+  }
+ }
+
+ private void copyResponse(String raw,Path temporary,long max,Progress progress,long deadline)throws IOException{
+  String next=raw;
+  try{
+   for(int step=0;step<6;step++){
+    checkInterrupted();
+    remainingMillis(deadline);
+    URL url=validateAddress(next);
+    HttpURLConnection connection=(HttpURLConnection)url.openConnection();
+    try{
+     connection.setConnectTimeout(Math.min(20000,remainingMillis(deadline)));
+     connection.setReadTimeout(Math.min(25000,remainingMillis(deadline)));
+     connection.setInstanceFollowRedirects(false);
+     connection.setRequestProperty("User-Agent","IPTV-Taller-Android/1.0");
+     connection.setRequestProperty("Accept-Encoding","identity");
+     String auth=url.getUserInfo();
+     if(auth!=null){
+      String decoded=URLDecoder.decode(auth.replace("+","%2B"),"UTF-8");
+      connection.setRequestProperty("Authorization","Basic "+
+        Base64.getEncoder().encodeToString(decoded.getBytes(StandardCharsets.UTF_8)));
+     }
+     int code=connection.getResponseCode();
+     if(code==301||code==302||code==303||code==307||code==308){
+      String location=connection.getHeaderField("Location");
+      if(location==null)throw new DownloadException("El servidor redirige sin destino.");
+      next=new URL(url,location).toString();
+      continue;
+     }
+     if(code<200||code>=300)throw new DownloadException("El servidor respondió con HTTP "+code+".");
+     if(code==206)throw new DownloadException("El servidor devolvió una descarga parcial.");
+     long length=connection.getContentLengthLong();
+     if(length>max)throw sizeLimit();
+     progress.show(0,"Descargando…");
+     try(InputStream in=connection.getInputStream();
+         OutputStream out=Files.newOutputStream(temporary,StandardOpenOption.WRITE,
+                                                StandardOpenOption.TRUNCATE_EXISTING)){
+      byte[] buffer=new byte[65536];
+      long size=0,lastUpdate=System.nanoTime();
+      while(true){
+       checkInterrupted();
+       remainingMillis(deadline);
+       int count=in.read(buffer);
+       if(count<0)break;
+       if(count>max-size)throw sizeLimit();
+       out.write(buffer,0,count);
+       size+=count;
+       long now=System.nanoTime();
+       if(now-lastUpdate>=TimeUnit.MILLISECONDS.toNanos(150)){
+        progress.show(length>0?Math.min(99,(int)(100.0*size/length)):0,
+                      "Descargando… "+size/1024+" KiB");
+        lastUpdate=now;
+       }
+      }
+      if(length>=0&&size!=length)throw new DownloadException("La descarga quedó incompleta.");
+     }
+     return;
+    }finally{
+     connection.disconnect();
+    }
+   }
+   throw new DownloadException("El servidor redirige demasiadas veces.");
+  }catch(SSLPeerUnverifiedException|SSLHandshakeException e){
+   throw new DownloadException("No se pudo verificar el certificado HTTPS del servidor.");
+  }catch(SocketTimeoutException e){
+   throw new DownloadException("El servidor tardó demasiado en responder.");
+  }catch(DownloadException e){
+   throw e;
+  }catch(InterruptedIOException e){
+   throw cancelled();
+  }catch(IOException|IllegalArgumentException|SecurityException e){
+   throw new DownloadException("No se pudo descargar el archivo del servidor.");
+  }
+ }
+
+ private static void publish(Path temporary,Path target)throws IOException{
+  try{Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
+  catch(AtomicMoveNotSupportedException e){Files.move(temporary,target,StandardCopyOption.REPLACE_EXISTING);}
+ }
+
+ private static void deleteTemporary(Path path){
+  try{Files.deleteIfExists(path);}
+  catch(IOException ignored){}
+ }
+
+ private static int remainingMillis(long deadline)throws DownloadException{
+  long nanos=deadline-System.nanoTime();
+  if(nanos<=0)throw totalTimeout();
+  return (int)Math.min(Integer.MAX_VALUE,Math.max(1,TimeUnit.NANOSECONDS.toMillis(nanos)));
+ }
+
+ private static DownloadException totalTimeout(){return new DownloadException("La descarga superó el tiempo máximo.");}
+ private static DownloadException sizeLimit(){return new DownloadException("La descarga supera el tamaño permitido.");}
+ private static InterruptedIOException cancelled(){return new InterruptedIOException("Operación cancelada.");}
+
+ private static void checkInterrupted()throws InterruptedIOException{
+  if(Thread.currentThread().isInterrupted())throw cancelled();
+ }
+
+ private static void rethrowCancellation(Exception error)throws InterruptedIOException{
+  for(Throwable cause=error;cause!=null;cause=cause.getCause()){
+   if(cause instanceof InterruptedException){
+    Thread.currentThread().interrupt();
+    throw cancelled();
+   }
+   if(cause instanceof InterruptedIOException&&!(cause instanceof SocketTimeoutException))
+    throw (InterruptedIOException)cause;
+  }
+  checkInterrupted();
+ }
+
+ static final class DownloadException extends IOException {
+  DownloadException(String message){super(message);}
+ }
+
+ static List<Core.Guide> guides(Core.Config conf,Core.Playlist playlist,File cache,
+                                Progress progress,List<String> statuses)throws Exception{
+  return guides(conf,playlist,"",cache,progress,statuses);
+ }
+
+ static List<Core.Guide> guides(Core.Config conf,Core.Playlist playlist,String originalUrl,
+                                File cache,Progress progress,List<String> statuses)throws Exception{
+  return PRODUCTION.collectGuides(conf,playlist,originalUrl,cache,progress,statuses);
+ }
+
+ private List<Core.Guide> collectGuides(Core.Config conf,Core.Playlist playlist,String originalUrl,
+                                       File cache,Progress progress,List<String> statuses)throws Exception{
+  checkInterrupted();
+  Files.createDirectories(cache.toPath());
+  List<Core.Source> sources=guideSources(conf,playlist,originalUrl);
+  List<Core.Guide> guides=new ArrayList<>();
+  long memoryWeight=0;
+  boolean complete=false;
+  try{
+   int enabled=sources.size(),index=0;
+   for(Core.Source source:sources){
+    checkInterrupted();
+    int from=12+index*43/enabled;
+    int to=12+(++index)*43/enabled;
+    String label=source.name+" ("+index+"/"+enabled+")";
+    progress.show(from,"Comprobando "+label);
+    File file=new File(cache,source.id+'-'+Core.sha(source.url).substring(0,16)+".xml.gz");
+    boolean fresh=file.isFile()&&System.currentTimeMillis()-file.lastModified()<CACHE_AGE_MS;
+    long availableMetadata=TOTAL_GUIDE_METADATA-memoryWeight;
+    Core.Guide guide=null;
+    String warning="";
+    if(conf.downloadGuides&&!fresh){
+     try{
+      guide=refreshGuide(source,file,availableMetadata,
+                         (percent,text)->progress.show(from+(to-from)*percent/100,text+" · "+label));
+     }catch(Exception e){
+      rethrowCancellation(e);
+      warning=e instanceof DownloadException||e instanceof Core.GuideLimitException?
+              e.getMessage():"No se pudo actualizar la guía.";
+     }
+    }
+    if(guide==null&&file.isFile()){
+     checkInterrupted();
+     try{
+      guide=Core.readGuide(file,source,System.currentTimeMillis(),availableMetadata);
+      if(!warning.isEmpty())warning+=" Se usó la copia local.";
+     }
+     catch(Exception e){
+      rethrowCancellation(e);
+      String cacheError=e instanceof Core.GuideLimitException?e.getMessage():"La copia local no es una guía XMLTV válida.";
+      if(!warning.equals(cacheError))warning+=(warning.isEmpty()?"":" ")+cacheError;
+     }
+    }
+    if(guide!=null){
+     memoryWeight+=guide.memoryWeight;
+     guides.add(guide);
+     checkInterrupted();
+     long current=guide.ids.values().stream().filter(channel->channel.events>0).count();
+     statuses.add(source.name+": "+(current>0?"disponible ("+current+" canales)":"sin eventos vigentes")+
+                  (warning.isEmpty()?"":". "+warning));
+    }else{
+     checkInterrupted();
+     statuses.add(source.name+": no disponible. "+(warning.isEmpty()?"No hay una copia descargada.":warning));
+    }
+   }
+   checkInterrupted();
+   complete=true;
+   return guides;
+  }finally{
+   if(!complete)Core.cleanupGuides(guides);
+  }
+ }
+
+ private Core.Guide refreshGuide(Core.Source source,File file,long availableMetadata,Progress progress)throws Exception{
+  Path temporary=Files.createTempFile(file.toPath().getParent(),"guia-",".tmp");
+  Core.Guide guide=null;
+  boolean published=false;
+  try{
+   downloadFile(source.url,temporary.toFile(),GUIDE_MAX_BYTES,progress);
+   checkInterrupted();
+   guide=Core.readGuide(temporary.toFile(),source,System.currentTimeMillis(),availableMetadata);
+   checkInterrupted();
+   publish(temporary,file.toPath());
+   published=true;
+   return guide;
+  }finally{
+   if(!published&&guide!=null)Core.cleanupGuides(Collections.singletonList(guide));
+   deleteTemporary(temporary);
+  }
+ }
+
+ private static List<Core.Source> guideSources(Core.Config conf,Core.Playlist playlist,String originalUrl){
+  Set<String> known=new HashSet<>();
+  List<Core.Source> sources=new ArrayList<>();
+  for(Core.Source source:conf.sources)if(source.enabled)known.add(source.url);
+  String header=playlist.prefix.split("\\r\\n|\\r|\\n",2)[0];
+  for(String attr:new String[]{"url-tvg","x-tvg-url"})
+   for(String candidate:Core.attr(header,attr).split(","))
+    addOrigin(sources,known,candidate.trim(),HEADER_GUIDE_LIMIT);
+  addOrigin(sources,known,xtreamGuide(originalUrl),HEADER_GUIDE_LIMIT+1);
+  for(Core.Source source:conf.sources)if(source.enabled)sources.add(source);
+  return sources;
+ }
+
+ private static void addOrigin(List<Core.Source> sources,Set<String> known,String url,int limit){
+  if(sources.size()<limit&&Core.http(url)&&known.add(url))
+   sources.add(new Core.Source("origen-"+Core.sha(url).substring(0,12),"Guía de la lista "+(sources.size()+1),url));
+ }
+
+ private static String xtreamGuide(String raw){
+  if(raw==null||!Core.http(raw))return "";
+  try{
+   URL url=new URL(raw);
+   String path=url.getPath();
+   if(!path.substring(path.lastIndexOf('/')+1).equalsIgnoreCase("get.php")||url.getQuery()==null)return "";
+   String username="",password="";
+   for(String part:url.getQuery().split("&")){
+    int separator=part.indexOf('=');
+    if(separator<0||separator==part.length()-1)continue;
+    String key=URLDecoder.decode(part.substring(0,separator),"UTF-8");
+    if(key.equalsIgnoreCase("username")&&username.isEmpty())username=part.substring(separator+1);
+    if(key.equalsIgnoreCase("password")&&password.isEmpty())password=part.substring(separator+1);
+   }
+   if(username.isEmpty()||password.isEmpty())return "";
+   return new URL(url,"xmltv.php?username="+username+"&password="+password).toString();
+  }catch(IOException|IllegalArgumentException e){return "";}
  }
 }

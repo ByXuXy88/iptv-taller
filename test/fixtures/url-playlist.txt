@@ -1,0 +1,10 @@
+#EXTM3U url-tvg="https://raw.githubusercontent.com/ByXuXy88/iptv-taller/codex/iptv-taller-streaming/test/fixtures/guide.xml"
+#EXTINF:-1 tvg-id="taller.fixture.one" group-title="TDT",Canal de prueba HD
+#EXTVLCOPT:http-user-agent=Taller-Test
+https://streams.example.invalid/live/demo/demo/1.ts
+#EXTINF:-1 tvg-id="ext" group-title="Deportes",M+ LaLiga Full HD
+https://streams.example.invalid/live/demo/demo/2.ts
+#EXTINF:-1 group-title="PLC-Cine",Película de prueba
+https://streams.example.invalid/movie/demo/demo/3.mp4
+#EXTINF:-1 group-title="SRS-Series",Serie de prueba S01E01
+https://streams.example.invalid/series/demo/demo/4.mkv

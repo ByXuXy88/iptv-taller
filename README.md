@@ -9,12 +9,12 @@ Una app gratuita y de código abierto para preparar tus listas IPTV en Android.
 Pega tu enlace, aplica tus preferencias y guarda una M3U organizada.
 
 <img src="docs/images/android.svg" alt="Android 8 o posterior" />
-<img src="docs/images/version.svg" alt="Versión 1.0" />
+<img src="docs/images/version.svg" alt="Versión 1.1.0 en revisión" />
 <a href="LICENSE"><img src="docs/images/license.svg" alt="Licencia MIT" /></a>
 
-<a href="https://github.com/ByXuXy88/iptv-taller/releases/tag/v1.0.0"><img src="docs/images/download.svg" alt="Descargar IPTV Taller para Android" width="300" /></a>
+<a href="https://github.com/ByXuXy88/iptv-taller/releases/tag/v1.0.0"><img src="docs/images/download.svg" alt="Descargar la versión estable 1.0.0 para Android" width="300" /></a>
 
-[Descargar APK](https://github.com/ByXuXy88/iptv-taller/releases/tag/v1.0.0) · [Cómo empezar](#prepara-tu-lista) · [Informar de un problema](https://github.com/ByXuXy88/iptv-taller/issues) · [Contribuir](CONTRIBUTING.md)
+[APK estable 1.0.0](https://github.com/ByXuXy88/iptv-taller/releases/tag/v1.0.0) · [1.1.0 en revisión (PR #1)](https://github.com/ByXuXy88/iptv-taller/pull/1) · [Cómo empezar](#prepara-tu-lista) · [Informar de un problema](https://github.com/ByXuXy88/iptv-taller/issues) · [Contribuir](CONTRIBUTING.md)
 
 **Funciona en el teléfono. Sin PC ni servidor propio.**
 
@@ -27,7 +27,7 @@ Pega tu enlace, aplica tus preferencias y guarda una M3U organizada.
 | <img src="docs/images/inicio.png" alt="Pantalla de inicio de IPTV Taller con enlace, preferencias y botones verde menta" width="300" /> | <img src="docs/images/resultados.png" alt="Tarjetas de canales, cobertura EPG, pendientes y exportación M3U" width="300" /> |
 | Un flujo sencillo con tus reglas guardadas. | Conserva el original y exporta cuando hayas revisado. |
 
-Capturas reales de la app en Android. La pantalla de resultados muestra una prueba local; la APK empieza sin listas, cuentas ni guías descargadas. No se publica ninguna lista del usuario.
+Capturas de la versión estable 1.0.0 en Android con un resultado de prueba local. Una instalación nueva empieza sin listas, cuentas ni guías descargadas.
 
 ## Qué puedes hacer
 
@@ -48,19 +48,25 @@ Los enlaces de reproducción, sus credenciales y sus opciones se conservan. El c
 
 ## Prepara tu lista
 
-1. Descarga **IPTV-Taller-Android-1.0.0.apk** en [Releases](https://github.com/ByXuXy88/iptv-taller/releases/tag/v1.0.0) e instálala. Necesitas Android 8 o posterior.
-2. Abre IPTV Taller y pega el enlace M3U que te dé tu proveedor. También puedes seleccionar un archivo UTF-8.
-3. Pulsa **Preparar lista** y mantén la app abierta hasta que termine.
-4. Revisa las tarjetas y pulsa **Guardar M3U preparada** o **Compartir M3U**.
-5. Importa el archivo en tu reproductor una vez. Conserva la lista anterior hasta comprobar el resultado.
+1. Instala la versión estable 1.0.0 de Releases en Android 8 o posterior. El flujo siguiente describe la versión 1.1.0, disponible para revisión en el PR #1.
+2. Pega el enlace de tu proveedor en el único campo visible o selecciona un archivo M3U en UTF-8. Al iniciar la preparación, el enlace se borra del campo y queda fuera del estado guardado del formulario.
+3. Pulsa **Preparar lista** y mantén la app abierta hasta que termine. Si pulsas **Cancelar preparación** o falla la operación, se conserva el último resultado correcto.
+4. Revisa las tarjetas y guarda la M3U completa, la de directos o la de favoritos. También puedes compartir la lista completa desde Android.
+5. Importa el archivo en tu reproductor. Conserva la lista anterior hasta comprobar el resultado.
 
 Las preferencias quedan guardadas: al renovar puedes pegar el enlace nuevo y aplicar las mismas reglas. Puedes cambiar grupos, fuentes EPG y asociaciones desde la propia app.
 
-> La app no incluye canales ni una suscripción. No reproduce vídeo ni modifica automáticamente IPTV Extreme u otros reproductores.
+La app prepara listas que aportas tú. La versión 1.1.0 usa el paquete `es.xuxym.iptvtaller` y el código de versión 3. La actualización con la firma oficial sobre 1.0.0 conserva los datos y las preferencias.
+
+## Usar la lista en IPTV Extreme Pro
+
+Guarda la M3U completa o la de directos y pulsa **Abrir IPTV Extreme Pro**. El botón muestra los pasos y permite abrir el reproductor. En IPTV Extreme Pro, ve a **Listas → Añadir lista → Fichero o enlace a la lista**, selecciona el archivo y ponle un nombre nuevo. En la versión 133, intentar abrir directamente una M3U desde Android llevó a la lista que ya estaba activa.
+
+**Abrir portal oficial** abre la web pública. Para añadir una lista desde allí, confirma tú la MAC que muestra el reproductor, el nombre y la URL de la M3U preparada. Esa URL requiere alojar el archivo exportado en un servicio accesible para el reproductor. IPTV Taller carece de alojamiento integrado. [Portal de IPTV Extreme](https://www.iptvextreme.eu/).
 
 ## Una guía fiable, sin inventar programación
 
-La programación procede de fuentes XMLTV. Se prioriza la guía indicada en la propia lista y se consultan las fuentes activadas en tus preferencias. Las descargas se conservan en caché durante 24 horas; si una fuente falla se intenta su copia local y se informa de su estado.
+La programación procede de fuentes XMLTV. Se prioriza la guía indicada en la propia lista y se consultan las fuentes activadas en tus preferencias. La app reutiliza la caché durante 24 horas. Si falla una actualización, usa la última copia local válida de esa fuente cuando está disponible e indica su estado. Las conexiones HTTPS mantienen la validación del certificado.
 
 - **Guía detallada:** la fuente tiene programación vigente que no es un aviso genérico.
 - **Programación genérica:** la fuente ofrece textos de relleno o avisos.
@@ -68,7 +74,7 @@ La programación procede de fuentes XMLTV. Se prioriza la guía indicada en la p
 
 En **Revisar canales y guías** puedes confirmar una asociación o un logo y volver a aplicar las reglas a la copia guardada. Esa decisión se conserva en tu perfil.
 
-La M3U lleva las fuentes remotas utilizadas en `url-tvg` y `x-tvg-url`. Su detección y descarga automática dependen del reproductor y su configuración. El XML adicional es una **instantánea de hasta tres días**, no una guía que se renueve por sí sola.
+La M3U lleva las fuentes remotas utilizadas en `url-tvg` y `x-tvg-url`. Su detección y descarga automática dependen del reproductor y su configuración. El XML adicional guarda una **instantánea de hasta tres días**.
 
 ## Archivos que puedes guardar
 
@@ -83,18 +89,15 @@ La M3U lleva las fuentes remotas utilizadas en `url-tvg` y `x-tvg-url`. Su detec
 | `mi-perfil.json` | Reglas reutilizables. Las fuentes personalizadas se exportan desactivadas y sin su URL. |
 | `resultado.zip` | Paquete con los archivos anteriores, incluidas tus listas privadas. |
 
-Los favoritos de fútbol son otra M3U: **no son favoritos nativos de IPTV Extreme**. La app no conoce el calendario de partidos ni garantiza en qué canal se emite un encuentro.
+Los favoritos de fútbol se exportan como M3U independiente para añadirla como lista en el reproductor. La app no gestiona los favoritos nativos de IPTV Extreme ni el calendario de partidos.
 
-## Validación de la versión 1.0
+## Validación de la versión 1.1.0
 
-- Compilación Android de distribución firmada y comprobación de `lintVital` sin errores.
-- Pruebas del núcleo con datos sintéticos: copias, enlaces, opciones, VOD, alternativas, duplicados, favoritos, grupos, EPG, XML y exportación.
-- Prueba física en Android 17 con **578 canales y 56.886 entradas bajo demanda**.
-- Preparación en aproximadamente **33 segundos con las guías ya descargadas** en el móvil de prueba. El tiempo depende del dispositivo, la red y las fuentes.
-- Descarga por URL comprobada con una lista pública de 285 entradas.
-- Guardado real con el selector de Android y cotejo posterior de los 57.464 registros: enlaces y opciones conservados, y VOD intacto.
+- En Android 17 se procesaron **278.192 registros y 67.849.417 bytes**. Se conservaron 3.971 directos y 273.931 entradas bajo demanda (55.354 de películas y 218.577 de series).
+- Se completaron 96 logos. La prueba obtuvo 419 directos con guía detallada, 32 con programación genérica y 3.520 pendientes. La lista independiente de fútbol incluyó 55 entradas.
+- La prueba sintética procesó 278.192 registros y 75.780.243 bytes con un límite de 96 MiB de memoria de Java. Pasaron las suites Core, Streaming, Network y Guide y el lint de Android.
 
-La cobertura EPG varía con las fuentes y su vigencia; no se garantiza programación para todos los canales. [Detalle de las comprobaciones](docs/VALIDACION.md).
+Las salidas completa, ligera y de fútbol se abrieron como listas nuevas en IPTV Extreme Pro 133.0, conservando las anteriores. La cobertura EPG varía con las fuentes y su vigencia. [Pruebas, resultados y límites](docs/VALIDACION.md).
 
 ## Privacidad y límites
 
@@ -102,7 +105,7 @@ Los proyectos se procesan y guardan en el almacenamiento privado de la app. No h
 
 Tus listas y ZIP pueden contener credenciales en los enlaces: guárdalos para ti. Los enlaces HTTP se transmiten sin cifrado. La copia automática de Android está desactivada; desinstalar o borrar los datos elimina los proyectos y el perfil de ese teléfono.
 
-Las imágenes existentes no se comprueban todas por red; se completan los logos ausentes. No se verifican ni reproducen las señales de vídeo. Mantén la app abierta durante una preparación.
+La versión 1.1.0 procesa el catálogo, las guías y los informes de forma incremental. Admite hasta 100 MiB por M3U de entrada o salida, 25.000 directos y tres minutos por transferencia de la lista. La app completa logos ausentes y conserva las referencias existentes.
 
 [Política de privacidad](PRIVACY.md) · [Instalación y uso](docs/INSTALACION.md)
 

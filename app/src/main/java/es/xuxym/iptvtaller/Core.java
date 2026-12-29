@@ -226,7 +226,7 @@ public final class Core {
      }
      fragment.append(">");
      if(depth==3&&((channel&&tag.equals("display-name"))||(!channel&&tag.equals("title")&&title.isEmpty()))){
-      if(channel&&names.size()>=16)throw new GuideLimitException("Un canal tiene demasiados nombres.");
+      if(channel&&names.size()>=2048)throw new GuideLimitException("Un canal tiene demasiados nombres.");
       capture=tag;
       text=new StringBuilder();
      }

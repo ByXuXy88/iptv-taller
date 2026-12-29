@@ -1,0 +1,77 @@
+{
+  "version": "1.1.0",
+  "versionCode": 3,
+  "applicationId": "es.xuxym.iptvtaller",
+  "date": "2026-12-29",
+  "releaseApkSha256": "5ed1be91cadaae658e450f5fb5a29750e3b8cd895b3e28364b75da3b62c7e6cf",
+  "upgrade": {
+    "sameSigningCertificate": true,
+    "sameAndroidApplicationIdentity": true,
+    "savedProfileComparedEqual": true,
+    "historicalProjectsPreserved": true
+  },
+  "automated": {
+    "CoreSelfTest": "passed",
+    "StreamingSelfTest": "passed",
+    "NetworkSelfTest": "passed",
+    "GuideSelfTest": "passed",
+    "assembleRelease": "passed",
+    "lintDebug": "passed",
+    "lintVitalRelease": "passed",
+    "scale": {
+      "entries": 278192,
+      "bytes": 75780243,
+      "javaHeapLimitBytes": 100663296,
+      "live": 3971,
+      "vod": 274221
+    }
+  },
+  "physicalAndroid": {
+    "androidVersion": 17,
+    "syntheticUrlDownload": "passed",
+    "realFileInput": "passed",
+    "wrongHostnameCertificateRejected": "passed",
+    "cancellationPreservesPreviousResult": "passed",
+    "failurePreservesPreviousResult": "passed",
+    "threeBlockedPipesThenSuccessfulImport": "passed",
+    "androidDocumentSave": "passed",
+    "readOnlyContentUri": "passed",
+    "openPlayerWithInstructions": "passed",
+    "openOfficialPortalInBrowser": "passed",
+    "realList": {
+      "inputEntries": 278192,
+      "inputBytes": 67849417,
+      "inputLive": 4261,
+      "outputLive": 3971,
+      "movies": 55354,
+      "seriesEntries": 218577,
+      "removedByProfile": 290,
+      "logosCompleted": 96,
+      "detailedEpg": 419,
+      "genericEpg": 32,
+      "pendingEpg": 3520,
+      "footballFavorites": 55,
+      "completeOutputBytes": 67742754,
+      "vodBlocksIdentical": true,
+      "livePlaybackUrlsAndOptionsPreserved": true,
+      "outOfMemoryErrorObserved": false
+    }
+  },
+  "player": {
+    "version": "IPTV Extreme Pro 133.0",
+    "completeFileImport": "passed; live, movie and series groups opened",
+    "lightFileImport": "passed; EPG and logos checked in several categories",
+    "footballFileImport": "passed; independent playlist opened",
+    "directContentUriImport": "not supported in observed test; opens current list",
+    "oldPlaylistsPreserved": true,
+    "previousActivePlaylistRestored": true,
+    "cleanPlayerInstallationTested": false,
+    "allStreamPlaybackTested": false
+  },
+  "pending": {
+    "preparedOutputUrl": "requires authorized compatible private hosting",
+    "streamerDelivery": "authorized device connection unavailable",
+    "nativePlayerFavorites": "no documented import contract found"
+  },
+  "privacy": "Metadata only; real lists, guide caches, credentials and device screenshots are excluded."
+}

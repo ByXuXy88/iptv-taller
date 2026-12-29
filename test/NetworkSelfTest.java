@@ -44,6 +44,8 @@ public final class NetworkSelfTest {
    downloads(work,base);
    timeAndCancellation(work,base);
    guideCache(work,base);
+   projectGuide(work);
+   cleanOrphanedGuides(work);
    tlsMismatch(work,local);
    System.out.println("NetworkSelfTest OK");
   }finally{
@@ -113,7 +115,8 @@ public final class NetworkSelfTest {
   String headerUrl=base+"/header-guide";
   Core.Playlist playlist=playlist("#EXTM3U url-tvg=\""+headerUrl+"\" x-tvg-url=\""+base+"/missing,"+headerUrl+"\"");
   List<String> statuses=new ArrayList<>();
-  List<Core.Guide> guides=guides(config,playlist,base+"/panel/get.php?username=u%2B1&password=p%26q&type=m3u_plus&output=ts",
+  String derived=Network.xtreamGuide(base+"/panel/get.php?username=u%2B1&password=p%26q&type=m3u_plus&output=ts");
+  List<Core.Guide> guides=guides(config,playlist,derived,
                                 cache,(p,t)->{},statuses);
   try{
    check(guides.size()==4,"expected two cached guides, one header guide and one derived XMLTV guide");
@@ -128,6 +131,12 @@ public final class NetworkSelfTest {
    check(Files.readString(first).equals(VALID_GUIDE)&&Files.readString(second).equals(VALID_GUIDE),"failed update replaced stable cache");
   }finally{Core.cleanupGuides(guides);}
   noTemporaryFiles(cache.toPath());
+
+  Core.Source repairedFresh=new Core.Source("fresh-repair","Copia reciente dañada",base+"/header-guide");
+  Path freshPath=staleGuide(cache,repairedFresh);Files.writeString(freshPath,"x");Files.setLastModifiedTime(freshPath,FileTime.fromMillis(System.currentTimeMillis()));
+  config.sources.clear();config.sources.add(repairedFresh);
+  List<Core.Guide> repaired=guides(config,playlist("#EXTM3U"),"",cache,(p,t)->{},new ArrayList<>());
+  try{check(repaired.size()==1&&repaired.get(0).ids.containsKey("fixture")&&Files.readString(freshPath).equals(VALID_GUIDE),"fresh corrupt cache was not renewed");}finally{Core.cleanupGuides(repaired);}
 
   config.sources.clear();
   Core.Source stalled=new Core.Source("slow","Guía lenta",base+"/slow");
@@ -150,6 +159,67 @@ public final class NetworkSelfTest {
   check(cancelledStatuses.size()==1&&cancelledStatuses.get(0).contains(missing.name)&&
         Files.readString(saved).equals(VALID_GUIDE),"cancellation changed guide cache or status");
   noTemporaryFiles(cache.toPath());
+ }
+
+ private static void projectGuide(Path work)throws Exception{
+  Path first=Files.createDirectory(work.resolve("first-project"));
+  Path second=Files.createDirectory(work.resolve("reapplied-project"));
+  Path external=Files.createDirectory(work.resolve("imported-project"));
+  Path newer=Files.createDirectory(work.resolve("renewed-project"));
+  Path origin=first.resolve("origen.m3u");
+  Files.writeString(origin,"#EXTM3U\n#EXTINF:-1,Unrelated fixture name\nhttps://media.invalid/live\n");
+  String address="https://guide.invalid/panel/get.php?username=u%2B1&password=p%26q&type=m3u_plus";
+  String expected="https://guide.invalid/panel/xmltv.php?username=u%2B1&password=p%26q";
+  String saved=Network.projectGuide(address,null,null,first.toFile());
+  String restored=Network.projectGuide("",origin.toFile(),first.toFile(),second.toFile());
+  check(expected.equals(saved)&&saved.equals(restored),"reapplying lost the derived guide");
+  check(saved.equals(Files.readString(first.resolve(".guia-xtream")))&&
+        saved.equals(Files.readString(second.resolve(".guia-xtream"))),"projects did not persist only the guide URL");
+  check(Network.projectGuide("",work.resolve("external.m3u").toFile(),first.toFile(),external.toFile()).isEmpty()&&
+        !Files.exists(external.resolve(".guia-xtream")),"external file inherited a previous guide");
+  String renewed=Network.projectGuide(address.replace("guide.invalid","other.invalid"),origin.toFile(),
+                                      first.toFile(),newer.toFile());
+  check(renewed.equals(expected.replace("guide.invalid","other.invalid")),"new URL inherited a previous guide");
+
+  Core.Config config=new Core.Config();
+  config.sources.clear();
+  config.downloadGuides=false;
+  Core.Playlist parsed=Streaming.read(origin.toFile(),null);
+  Core.Source source=Network.guideSources(config,parsed,saved).get(0);
+  check(source.id.equals(Network.guideSources(config,parsed,restored).get(0).id)&&config.sources.isEmpty(),
+        "guide identity changed or was added to the stored configuration");
+  config.epgOverrides.put(Core.key("Unrelated fixture name"),new Core.Assignment(source.id,"fixture"));
+  File cache=Files.createDirectory(work.resolve("project-guide-cache")).toFile();
+  staleGuide(cache,source);
+  List<Core.Guide> guides=guides(config,parsed,restored,cache,(p,t)->{},new ArrayList<>());
+  try{
+   Core.Result result=Core.analyze(parsed,config,guides);
+   check(result.rows.size()==1&&result.rows.get(0).id.equals("fixture"),"reapplied guide lost the manual assignment");
+   Path resultDir=second.resolve("resultado");
+   Streaming.write(parsed,result,config,resultDir.toFile(),null);
+   check(!Files.exists(resultDir.resolve(".guia-xtream"))&&Files.mismatch(origin,resultDir.resolve("lista-original.m3u"))==-1,
+         "project metadata entered the export directory or changed the original");
+  }finally{Core.cleanupGuides(guides);}
+
+  Path metadata=first.resolve(".guia-xtream");
+  Files.writeString(metadata,expected+"x".repeat(16*1024));
+  check(Network.projectGuide("",origin.toFile(),first.toFile(),external.toFile()).isEmpty(),"oversized metadata was read");
+  Files.writeString(metadata,"file:///not-a-guide/xmltv.php?username=u&password=p");
+  check(Network.projectGuide("",origin.toFile(),first.toFile(),external.toFile()).isEmpty(),"invalid metadata was restored");
+ }
+
+ private static void cleanOrphanedGuides(Path work)throws IOException{
+  Path cache=Files.createDirectory(work.resolve("orphaned-guides"));
+  List<String> orphaned=Arrays.asList("descarga-123.tmp","guia-123.tmp","taller-programmes-123.bin");
+  List<String> preserved=Arrays.asList("origen-key.xml.gz","guia-local.xml","otro.tmp","taller-programmes-local.xml");
+  for(String name:orphaned)Files.createFile(cache.resolve(name));
+  for(String name:preserved)Files.createFile(cache.resolve(name));
+  Path subdirectory=Files.createDirectory(cache.resolve("guia-folder.tmp"));
+  Files.createFile(subdirectory.resolve("descarga-456.tmp"));
+  Network.cleanupTemporaryGuides(cache.toFile());
+  for(String name:orphaned)check(!Files.exists(cache.resolve(name)),"orphaned guide temporary file remained");
+  for(String name:preserved)check(Files.isRegularFile(cache.resolve(name)),"guide cache cleanup removed a stable file");
+  check(Files.isRegularFile(subdirectory.resolve("descarga-456.tmp")),"guide cache cleanup entered a subdirectory");
  }
 
  private static void tlsMismatch(Path work,InetSocketAddress local)throws Exception{
@@ -266,10 +336,10 @@ public final class NetworkSelfTest {
  }
 
  @SuppressWarnings("unchecked")
- private static List<Core.Guide> guides(Core.Config config,Core.Playlist playlist,String originalUrl,File cache,
+ private static List<Core.Guide> guides(Core.Config config,Core.Playlist playlist,String derivedGuide,File cache,
                                          Network.Progress progress,List<String> statuses)throws Exception{
   return (List<Core.Guide>)invoke(LOCAL,"collectGuides",new Class<?>[]{Core.Config.class,Core.Playlist.class,
-   String.class,File.class,Network.Progress.class,List.class},config,playlist,originalUrl,cache,progress,statuses);
+   String.class,File.class,Network.Progress.class,List.class},config,playlist,derivedGuide,cache,progress,statuses);
  }
 
  private static Object invoke(Network network,String method,Class<?>[] signature,Object... args)throws Exception{

@@ -17,6 +17,8 @@ final class Network {
  private static final long TOTAL_GUIDE_METADATA=32L*1024*1024;
  private static final long CACHE_AGE_MS=86400000L;
  private static final int HEADER_GUIDE_LIMIT=8;
+ private static final int PROJECT_GUIDE_MAX_BYTES=16*1024;
+ private static final String PROJECT_GUIDE_FILE=".guia-xtream";
  private static final Network PRODUCTION=new Network(false, TimeUnit.MINUTES.toMillis(3));
  private static final Progress NO_PROGRESS=(percent,text)->{};
  private static final Executor DOWNLOADS=new ThreadPoolExecutor(0,4,30,TimeUnit.SECONDS,
@@ -231,16 +233,16 @@ final class Network {
   return guides(conf,playlist,"",cache,progress,statuses);
  }
 
- static List<Core.Guide> guides(Core.Config conf,Core.Playlist playlist,String originalUrl,
+ static List<Core.Guide> guides(Core.Config conf,Core.Playlist playlist,String derivedGuide,
                                 File cache,Progress progress,List<String> statuses)throws Exception{
-  return PRODUCTION.collectGuides(conf,playlist,originalUrl,cache,progress,statuses);
+  return PRODUCTION.collectGuides(conf,playlist,derivedGuide,cache,progress,statuses);
  }
 
- private List<Core.Guide> collectGuides(Core.Config conf,Core.Playlist playlist,String originalUrl,
+ private List<Core.Guide> collectGuides(Core.Config conf,Core.Playlist playlist,String derivedGuide,
                                        File cache,Progress progress,List<String> statuses)throws Exception{
   checkInterrupted();
   Files.createDirectories(cache.toPath());
-  List<Core.Source> sources=guideSources(conf,playlist,originalUrl);
+  List<Core.Source> sources=guideSources(conf,playlist,derivedGuide);
   List<Core.Guide> guides=new ArrayList<>();
   long memoryWeight=0;
   boolean complete=false;
@@ -257,10 +259,15 @@ final class Network {
     long availableMetadata=TOTAL_GUIDE_METADATA-memoryWeight;
     Core.Guide guide=null;
     String warning="";
+    if(fresh){
+     try{guide=Core.readGuide(file,source,System.currentTimeMillis(),availableMetadata);}
+     catch(Exception e){rethrowCancellation(e);fresh=false;warning="La copia reciente no era válida; se intentó renovarla.";}
+    }
     if(conf.downloadGuides&&!fresh){
      try{
       guide=refreshGuide(source,file,availableMetadata,
                          (percent,text)->progress.show(from+(to-from)*percent/100,text+" · "+label));
+      warning="";
      }catch(Exception e){
       rethrowCancellation(e);
       warning=e instanceof DownloadException||e instanceof Core.GuideLimitException?
@@ -317,7 +324,48 @@ final class Network {
   }
  }
 
- private static List<Core.Source> guideSources(Core.Config conf,Core.Playlist playlist,String originalUrl){
+ static void cleanupTemporaryGuides(File directory){
+  File[] files=directory.listFiles();
+  if(files==null)return;
+  for(File file:files){
+   String name=file.getName();
+   boolean temporary=name.endsWith(".tmp")&&(name.startsWith("descarga-")||name.startsWith("guia-"))
+                     ||name.endsWith(".bin")&&name.startsWith("taller-programmes-");
+   if(temporary&&Files.isRegularFile(file.toPath(),LinkOption.NOFOLLOW_LINKS))deleteTemporary(file.toPath());
+  }
+ }
+
+ static String projectGuide(String address,File selected,File previousProject,File project)throws IOException{
+  String guide="";
+  if(!address.isEmpty())guide=xtreamGuide(address);
+  else if(previousProject!=null&&new File(previousProject,"origen.m3u").equals(selected))
+   guide=readProjectGuide(previousProject);
+  byte[] bytes=guide.getBytes(StandardCharsets.UTF_8);
+  if(bytes.length==0||bytes.length>PROJECT_GUIDE_MAX_BYTES||!isXtreamGuide(guide))return "";
+  Files.write(new File(project,PROJECT_GUIDE_FILE).toPath(),bytes,StandardOpenOption.CREATE_NEW);
+  return guide;
+ }
+
+ private static String readProjectGuide(File project){
+  File metadata=new File(project,PROJECT_GUIDE_FILE);
+  long size=metadata.length();
+  if(size==0||size>PROJECT_GUIDE_MAX_BYTES||!metadata.isFile())return "";
+  try(DataInputStream input=new DataInputStream(new FileInputStream(metadata))){
+   byte[] bytes=new byte[(int)size];
+   input.readFully(bytes);
+   return input.read()==-1?new String(bytes,StandardCharsets.UTF_8):"";
+  }catch(IOException ignored){return "";}
+ }
+
+ private static boolean isXtreamGuide(String raw){
+  if(!Core.http(raw)||raw.chars().anyMatch(Character::isISOControl))return false;
+  try{
+   URL url=new URL(raw);
+   return !url.getHost().isEmpty()&&url.getPath().endsWith("/xmltv.php")&&url.getQuery()!=null;
+  }catch(MalformedURLException e){return false;}
+ }
+
+ static List<Core.Source> guideSources(Core.Config conf,Core.Playlist playlist,String derivedGuide){
   Set<String> known=new HashSet<>();
   List<Core.Source> sources=new ArrayList<>();
   for(Core.Source source:conf.sources)if(source.enabled)known.add(source.url);
@@ -325,7 +373,7 @@ final class Network {
   for(String attr:new String[]{"url-tvg","x-tvg-url"})
    for(String candidate:Core.attr(header,attr).split(","))
     addOrigin(sources,known,candidate.trim(),HEADER_GUIDE_LIMIT);
-  addOrigin(sources,known,xtreamGuide(originalUrl),HEADER_GUIDE_LIMIT+1);
+  addOrigin(sources,known,derivedGuide,HEADER_GUIDE_LIMIT+1);
   for(Core.Source source:conf.sources)if(source.enabled)sources.add(source);
   return sources;
  }
@@ -335,7 +383,7 @@ final class Network {
    sources.add(new Core.Source("origen-"+Core.sha(url).substring(0,12),"Guía de la lista "+(sources.size()+1),url));
  }
 
- private static String xtreamGuide(String raw){
+ static String xtreamGuide(String raw){
   if(raw==null||!Core.http(raw))return "";
   try{
    URL url=new URL(raw);

@@ -4,7 +4,7 @@ def ownPassword = System.getenv('IPTV_TALLER_KEY_PASS')
 android {
  namespace 'es.xuxym.iptvtaller'
  compileSdk 34
- defaultConfig { applicationId 'es.xuxym.iptvtaller'; minSdk 26; targetSdk 34; versionCode 3; versionName '1.1.0' }
+ defaultConfig { applicationId 'es.xuxym.iptvtaller'; minSdk 26; targetSdk 34; versionCode 3; versionName '1.1.0'; testInstrumentationRunner 'es.xuxym.iptvtaller.DeviceChecks' }
  signingConfigs { local { storeFile ownKey; storePassword ownPassword; keyAlias 'taller'; keyPassword ownPassword } }
  buildTypes {
   debug { if (ownKey.exists() && ownPassword) signingConfig signingConfigs.local }

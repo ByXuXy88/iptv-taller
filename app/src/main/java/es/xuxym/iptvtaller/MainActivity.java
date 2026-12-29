@@ -6,14 +6,27 @@ import org.json.*;import java.io.*;import java.nio.ByteBuffer;import java.nio.ch
 public class MainActivity extends Activity {
  static final int BG=0xff0b111b,PANEL=0xff142131,TEXT=0xffe6eef5,MUTED=0xff9cadc1,ACCENT=0xffa5efd4,LINE=0xff304256;
  final ExecutorService executor=Executors.newSingleThreadExecutor();final Handler ui=new Handler(Looper.getMainLooper());
+ private static final Executor DOCUMENT_IO=new ThreadPoolExecutor(0,2,30,TimeUnit.SECONDS,new SynchronousQueue<>(),r->{Thread t=new Thread(r,"Taller archivo");t.setDaemon(true);return t;});
  static final long MAX_M3U_BYTES=100L*1024*1024;
  static final int CATALOG_LIMIT=5000;
  static final String COMPLETE_M3U="lista-preparada.m3u",LIVE_M3U="lista-directos.m3u",FAVORITES_M3U="favoritos-futbol.m3u";
  static final String IPTV_EXTREME_PRO="com.pecana.iptvextremepro";
+ private static boolean guideTempsCleaned;
  Core.Config config;SharedPreferences prefs;ScrollView scroll;LinearLayout body,statusCard,resultCard,statsGrid;EditText link;TextView inputLabel,statusText,summary,sourcesText;ProgressBar progress;Button prepare,importButton,cancel;File chosenFile,lastDir,pendingExport;JSONObject report;JSONArray catalog=new JSONArray();List<String> originalGroups=new ArrayList<>();
  Job activeJob;
  boolean busy,exitAfterJob;
- @Override public void onCreate(Bundle state){super.onCreate(state);prefs=getSharedPreferences("taller",MODE_PRIVATE);config=ConfigStore.read(prefs.getString("profile","{}"));buildUi();restore();}
+ @Override public void onCreate(Bundle state){super.onCreate(state);prefs=getSharedPreferences("taller",MODE_PRIVATE);config=ConfigStore.read(prefs.getString("profile","{}"));buildUi();cleanupIncomplete();restore();}
+ private void cleanupIncomplete(){executor.execute(()->{
+  synchronized(MainActivity.class){
+   if(!guideTempsCleaned){
+    Network.cleanupTemporaryGuides(new File(getFilesDir(),"guias"));
+    guideTempsCleaned=true;
+   }
+  }
+  File[] cached=getCacheDir().listFiles();if(cached!=null)for(File file:cached)if(file.getName().startsWith("importada-")&&file.getName().endsWith(".m3u"))file.delete();
+  String current=prefs.getString("lastProject","");File[] projects=new File(getFilesDir(),"proyectos").listFiles();
+  if(projects!=null)for(File project:projects)if(project.isDirectory()&&!project.getName().equals(current)&&new File(project,".attempt-v1.1").exists())removeAttempt(project);
+ });}
  int dp(float n){return (int)(getResources().getDisplayMetrics().density*n+.5f);}TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setLineSpacing(dp(2),1);return t;}
  GradientDrawable shape(int color,int stroke,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
  LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}void gap(LinearLayout l,int h){Space s=new Space(this);l.addView(s,new LinearLayout.LayoutParams(1,dp(h)));}
@@ -28,7 +41,7 @@ public class MainActivity extends Activity {
   link.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
   link.setSaveEnabled(false);
   link.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-  if(Build.VERSION.SDK_INT>=29)link.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+  if(Build.VERSION.SDK_INT>=30)link.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
   link.setImeOptions(link.getImeOptions()|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
   input.addView(link,new LinearLayout.LayoutParams(-1,dp(51)));
   addButton(input,button("Pegar enlace",false,()->{
@@ -147,6 +160,9 @@ public class MainActivity extends Activity {
    }catch(Network.DownloadException e){
     job.error=e.getMessage()+" Reintenta con una URL válida o selecciona un archivo M3U. Tu resultado anterior sigue disponible.";
     success=null;
+   }catch(DocumentTimeoutException e){
+    job.error="El proveedor de archivos no respondió a tiempo. Prueba otra copia local o pega el enlace M3U. Tu último resultado sigue disponible.";
+    success=null;
    }catch(Exception ignored){
     success=null;
    }finally{
@@ -202,6 +218,36 @@ public class MainActivity extends Activity {
  }
 
  private static final class SizeLimitException extends IOException {}
+ private static final class DocumentTimeoutException extends IOException {}
+
+ private void copyDocument(Uri uri,File file,Job job)throws Exception{
+  CancellationSignal signal=new CancellationSignal();java.util.concurrent.atomic.AtomicBoolean aborted=new java.util.concurrent.atomic.AtomicBoolean();
+  java.util.concurrent.atomic.AtomicReference<ParcelFileDescriptor> opened=new java.util.concurrent.atomic.AtomicReference<>();
+  FutureTask<Void> transfer=new FutureTask<>(()->{
+   try(ParcelFileDescriptor descriptor=getContentResolver().openFileDescriptor(uri,"r",signal)){
+    if(descriptor==null)throw new IOException();opened.set(descriptor);job.check();if(aborted.get())throw new InterruptedIOException();
+    long length=descriptor.getStatSize();if(length>MAX_M3U_BYTES)throw new SizeLimitException();
+    try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(descriptor);OutputStream out=new FileOutputStream(file)){
+     byte[] buffer=new byte[65536];long size=0,last=0;int n;
+     android.system.StructPollfd poll=new android.system.StructPollfd();poll.fd=descriptor.getFileDescriptor();poll.events=(short)(android.system.OsConstants.POLLIN|android.system.OsConstants.POLLERR|android.system.OsConstants.POLLHUP);
+     // A document provider may return a pipe that stays open without producing data.
+     // Poll in bounded intervals so cancelling does not strand a worker in read().
+     while(true){job.check();if(aborted.get())throw new InterruptedIOException();if(android.system.Os.poll(new android.system.StructPollfd[]{poll},250)==0)continue;job.check();if(aborted.get())throw new InterruptedIOException();n=in.read(buffer);if(n<0)break;job.check();if(aborted.get())throw new InterruptedIOException();size+=n;if(size>MAX_M3U_BYTES)throw new SizeLimitException();out.write(buffer,0,n);
+      if(size-last>=512*1024){last=size;updateProgress(job,length>0?(int)(size*39/length):10,"Copiando M3U · "+size/(1024*1024)+" MiB");}
+     }
+     if(length>=0&&length!=size)throw new IOException();
+    }
+   }finally{opened.set(null);if(aborted.get())file.delete();}
+   return null;
+  });
+  boolean complete=false;long deadline=SystemClock.elapsedRealtime()+180000;
+  try{
+   DOCUMENT_IO.execute(transfer);
+   while(true){job.check();try{transfer.get(250,TimeUnit.MILLISECONDS);complete=true;return;}catch(TimeoutException e){if(SystemClock.elapsedRealtime()>=deadline)throw new DocumentTimeoutException();}}
+  }catch(InterruptedException e){Thread.currentThread().interrupt();throw new InterruptedIOException();}
+   catch(ExecutionException e){Throwable cause=e.getCause();if(cause instanceof Exception)throw (Exception)cause;throw new IOException();}
+  finally{if(!complete){aborted.set(true);transfer.cancel(true);Thread closer=new Thread(()->{ParcelFileDescriptor active=opened.getAndSet(null);if(active!=null)try{active.close();}catch(IOException ignored){}signal.cancel();},"Taller cancelar archivo");closer.setDaemon(true);closer.start();file.delete();}}
+ }
 
  private static void copy(InputStream input,OutputStream output,long limit,Job job)throws IOException{
   byte[] buffer=new byte[65536];
@@ -232,6 +278,7 @@ public class MainActivity extends Activity {
   if(busy)return;
   String address=forced!=null?"":link.getText().toString().trim();
   File selected=forced!=null?forced:chosenFile;
+  File previousProject=lastDir==null?null:lastDir.getParentFile();
   if(address.isEmpty()&&selected==null){notifyUser("Pega un enlace o selecciona una M3U.");return;}
   if(!address.isEmpty()&&!Core.http(address)){notifyUser("Introduce un enlace M3U HTTP o HTTPS.");return;}
   Core.Config selectedConfig=ConfigStore.read(ConfigStore.write(config,false));
@@ -242,6 +289,7 @@ public class MainActivity extends Activity {
    File project=new File(getFilesDir(),"proyectos/"+UUID.randomUUID());
    if(!project.mkdirs())throw new IOException();
    job.attempt=project;
+   if(!new File(project,".attempt-v1.1").createNewFile())throw new IOException();
    File input=new File(project,"origen.m3u");
    if(!address.isEmpty()){
     job.error="No se pudo descargar la M3U. Revisa el enlace, la conexión y el límite de 100 MiB.";
@@ -264,7 +312,8 @@ public class MainActivity extends Activity {
    try{
     job.error="No se pudieron procesar las guías ni organizar los canales.";
     updateProgress(job,31,"Copia guardada · "+parsed.inputRecords+" entradas. Buscando guías…");
-    guides=Network.guides(selectedConfig,parsed,address,new File(getFilesDir(),"guias"),
+    String derivedGuide=Network.projectGuide(address,selected,previousProject,project);
+    guides=Network.guides(selectedConfig,parsed,derivedGuide,new File(getFilesDir(),"guias"),
       (n,label)->updateProgress(job,stage(31,62,(n-12)*100/43),"Descargando y leyendo las guías…"),statuses);
     job.check();
     updateProgress(job,63,"Organizando los canales y asociando las guías…");
@@ -272,7 +321,13 @@ public class MainActivity extends Activity {
     job.check();
     job.error="No se pudo guardar y verificar el resultado.";
     updateProgress(job,70,"Escribiendo y verificando las listas y la guía…");
-    Streaming.write(parsed,result,selectedConfig,resultDir,(n,label)->updateProgress(job,n,label));
+    try{
+     Streaming.write(parsed,result,selectedConfig,resultDir,(n,label)->updateProgress(job,n,label));
+    }catch(IOException e){
+     if(new File(resultDir,COMPLETE_M3U).length()>MAX_M3U_BYTES||new File(resultDir,LIVE_M3U).length()>MAX_M3U_BYTES)
+      job.error="La M3U de salida supera el límite de 100 MiB. Tu último resultado sigue disponible.";
+     throw e;
+    }
     job.check();
     updateProgress(job,95,"Guardando el informe y el catálogo…");
     Reports.write(result,selectedConfig,guides,statuses,resultDir);
@@ -288,7 +343,8 @@ public class MainActivity extends Activity {
     report=ready;
     catalog=cat;
     originalGroups=names;
-    prefs.edit().putString("lastProject",project.getName()).putString("groups",new JSONArray(names).toString()).apply();
+    boolean saved=prefs.edit().putString("lastProject",project.getName()).putString("groups",new JSONArray(names).toString()).commit();
+    if(saved)new File(project,".attempt-v1.1").delete();
     inputLabel.setText("Original guardado en la app. Puedes exportar la copia cuando quieras.");
     statusText.setText("Lista preparada · enlaces y catálogo verificados");
     showResult(true);
@@ -358,10 +414,7 @@ public class MainActivity extends Activity {
   runJob("Copiando el archivo M3U…","No se pudo leer el archivo seleccionado.",job->{
    File file=File.createTempFile("importada-",".m3u",getCacheDir());
    job.attempt=file;
-   try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(file)){
-    if(in==null)throw new IOException();
-    copy(in,out,MAX_M3U_BYTES,job);
-   }
+   copyDocument(uri,file,job);
    job.check();
    job.error="No se pudo leer la M3U. Comprueba el formato UTF-8 y el contenido del archivo.";
    updateProgress(job,40,"Leyendo la M3U…");
@@ -458,18 +511,11 @@ public class MainActivity extends Activity {
 
  private void openIptvExtreme(){
   if(lastDir==null||busy)return;
-  Uri uri=resultUri(COMPLETE_M3U);
-  for(String action:new String[]{Intent.ACTION_VIEW,Intent.ACTION_SEND}){
-   for(String mime:new String[]{ResultProvider.M3U_TYPE,"application/vnd.apple.mpegurl"}){
-    Intent intent=m3uIntent(action,mime,uri).setPackage(IPTV_EXTREME_PRO);
-    if(intent.resolveActivity(getPackageManager())!=null){
-     try{startActivity(intent);return;}catch(ActivityNotFoundException|SecurityException ignored){}
-    }
-   }
-  }
+  // The installed player resolves ACTION_VIEW but only opens its current list.
+  // A matching intent filter is not evidence that an M3U was imported.
   Intent launch=getPackageManager().getLaunchIntentForPackage(IPTV_EXTREME_PRO);
   AlertDialog.Builder instructions=new AlertDialog.Builder(this).setTitle("Importar en IPTV Extreme Pro")
-    .setMessage("Guarda la M3U completa. En IPTV Extreme Pro, abre Listas → Añadir lista → Fichero o enlace a la lista y selecciona el archivo guardado.")
+    .setMessage("Guarda la M3U completa o la ligera de directos. En IPTV Extreme Pro, abre Listas → Añadir lista → Fichero o enlace a la lista y selecciona el archivo guardado con un nombre nuevo. Conserva tu lista anterior hasta comprobarla. Esta versión del reproductor no importa directamente el archivo compartido.")
     .setNeutralButton("Guardar M3U",(d,n)->export(COMPLETE_M3U))
     .setNegativeButton("Cerrar",null);
   if(launch!=null)instructions.setPositiveButton("Abrir aplicación",(d,n)->{
